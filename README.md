@@ -193,7 +193,7 @@ Completion is not the only thing that is bounded — *waste* is too:
 ### Linux / macOS
 
 ```bash
-git clone <your-fork-url> apex && cd apex
+git clone https://github.com/stapleton159/Apex-Agent.git apex && cd apex
 
 python3 -m venv .venv
 source .venv/bin/activate
@@ -208,7 +208,7 @@ Open **http://127.0.0.1:5002**.
 ### Windows
 
 ```powershell
-git clone <your-fork-url> apex
+git clone https://github.com/stapleton159/Apex-Agent.git apex
 cd apex
 
 py -m venv .venv
@@ -232,7 +232,7 @@ Open **http://127.0.0.1:5002**.
 
 ```bash
 pkg update && pkg install python git
-git clone <your-fork-url> apex && cd apex
+git clone https://github.com/stapleton159/Apex-Agent.git apex && cd apex
 
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
