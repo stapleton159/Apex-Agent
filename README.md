@@ -721,14 +721,14 @@ verified on a freshly recreated database.
 
 ## Headline comparison
 
-|Run A — 4 min |
-|---|---|
+| Metric | Run A — 4 min |
+|---|---:|
 | Budget | 240 s |
-| **Challenges solved** | **5** / 118 |
+| **Challenges solved** | **5 / 118** |
 | **Difficulty points** | **8** |
-| Solve rate | **1.25 / min** |
-| Points rate | **2.0 / min** |
-| Seconds per solve | **48 s** |
+| Solve rate | 1.25 / min |
+| Points rate | 2.0 / min |
+| Seconds per solve | 48 s |
 | Steps taken | 27 |
 | Distinct paths | 17 |
 | Peak payload attacks | 4 |
