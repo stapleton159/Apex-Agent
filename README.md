@@ -722,7 +722,7 @@ verified on a freshly recreated database.
 ## Headline comparison
 
 |Run A — 4 min |
-|---|---|---|
+|---|---|
 | Budget | 240 s |
 | **Challenges solved** | **5** / 118 |
 | **Difficulty points** | **8** |
