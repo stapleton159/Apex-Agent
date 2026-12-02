@@ -711,6 +711,43 @@ Then set `APEX_BROWSER=playwright` to force it.
 
 ---
 
+# APEX Benchmark — final measured data
+
+**Target:** `http://127.0.0.1:3000` · Juice Shop 20.5.0 (local lab)
+**Model:** `nvidia/nemotron-3-ultra-550b-a55b:free` (zero-cost tier)
+**Scoring:** the target scoreboard (`/api/Challenges`) is authoritative.
+Agent self-reports are not counted. Baseline was **0 / 118** before each run,
+verified on a freshly recreated database.
+
+## Headline comparison
+
+|Run A — 4 min |
+|---|---|---|
+| Budget | 240 s |
+| **Challenges solved** | **5** / 118 |
+| **Difficulty points** | **8** |
+| Solve rate | **1.25 / min** |
+| Points rate | **2.0 / min** |
+| Seconds per solve | **48 s** |
+| Steps taken | 27 |
+| Distinct paths | 17 |
+| Peak payload attacks | 4 |
+| Steps with no new solve after plateau | 5 |
+| Max duplicate streak | 6 |
+| Max stall window | 3 |
+| API errors / rate limits | 0 / 0 |
+| Forced vectors used | 17 |
+
+## Challenges solved — Run A (4 min)
+
+| Challenge | Difficulty | Category |
+|---|---|---|
+| Confidential Document | 1 | Sensitive Data Exposure |
+| Error Handling | 1 | Security Misconfiguration |
+| Score Board | 1 | Miscellaneous |
+| View Basket | 2 | Broken Access Control |
+| Login Jim | 3 | Injection |
+
 ## Authorized use
 
 APEX performs active testing: it sends crafted requests, scans ports, and can deploy listeners and tunnels. That is only lawful and ethical against systems where you hold **explicit written authorization**.
