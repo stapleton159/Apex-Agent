@@ -15,6 +15,7 @@
 </div>
 
 ---
+<meta name="google-site-verification" content="D8AUCCOVXxlF-YaA6MypI6RSXqf3B7L03NxmTqC1wFk" />
 
 APEX drives a model through a real assessment against a target you name, one tool call at a time, and **refuses to call the job finished until the findings survive replay against the live target.** You watch it work in a browser dashboard, steer it mid-mission, and — when the harness itself is missing a capability you need — ask it to **edit its own source and restart**.
 
