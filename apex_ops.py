@@ -32,6 +32,12 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, urljoin
 
+import base64
+import smtplib
+import ssl
+from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
+
 import requests
 
 TIMEOUT = 25
@@ -240,6 +246,228 @@ class Memory:
             if last_action:
                 self.data["last_action"] = str(last_action)[:300]
                 self.data["journal"].append({"step": steps, "at": _now(),
+                                             "action": str(last_action)[:300]})
+                if len(self.data["journal"]) > self.MAX_JOURNAL:
+                    self.data["journal"] = self.data["journal"][-self.MAX_JOURNAL:]
+        self.save()
+
+    # ---------- analysis ----------
+    def tried(self):
+        """(surface, vector) -> strongest outcome seen."""
+        rank = {"data-exposed": 6, "auth-granted": 5, "changed": 4,
+                "reflected": 3, "server-error": 2, "no-change": 1,
+                "blocked": 1, "error": 0, "unknown": 0}
+        out = {}
+        for a in self.data["attempts"]:
+            k = (a.get("surface", ""), a.get("vector", "generic"))
+            if k not in out or rank.get(a.get("outcome"), 0) > rank.get(out[k], 0):
+                out[k] = a.get("outcome", "unknown")
+        return out
+
+    def coverage(self):
+        """Group by surface so the agent can see which vectors are left."""
+        cov = {}
+        for (surface, vector), outcome in self.tried().items():
+            cov.setdefault(surface, {})[vector] = outcome
+        return cov
+
+    def untried(self, surfaces, vectors):
+        """(surface, vector) pairs never attempted — next moves, not guesses."""
+        done = {(s, v) for (s, v) in self.tried()}
+        # dead ends count as burned: suggesting them again just wastes steps
+        dead = {(e.get("surface", ""), e.get("vector", ""))
+                for e in (self.data.get("dead_ends") or [])}
+        done_surfaces = {s for (s, _v) in done}
+        out = []
+        for s in surfaces:
+            for v in vectors:
+                if (s, v) in done or (s, v) in dead:
+                    continue
+                # a surface never touched at all is the highest-value target
+                out.append((s, v, 0 if s not in done_surfaces else 1))
+        out.sort(key=lambda t: t[2])
+        return out
+
+    def block(self, surfaces=None, vectors=None, max_attempts=14):
+        """Prompt-ready digest. Bounded so it never crowds out the task."""
+        d = self.data
+        lines = []
+        confirmed = d.get("confirmed") or []
+        if confirmed:
+            lines.append("PROVEN (do not re-prove, build on it):")
+            for c in confirmed[-6:]:
+                lines.append(f"  + {c['kind']} @ {c['surface'][:90]}"
+                             + (f" via {c['vector']}" if c.get("vector") else ""))
+        else:
+            lines.append("PROVEN: nothing yet — no replay-verified exploit.")
+
+        cov = self.coverage()
+        if not surfaces and cov:
+            # No harvested URLs yet: fall back to surfaces already attempted so
+            # the digest can still name the vectors that are left to try.
+            surfaces = list(cov.keys())
+        if cov:
+            lines.append("COVERAGE (surface → vector: outcome) — CLOSED combos are wasted steps:")
+            for surface, vmap in list(cov.items())[-8:]:
+                parts = []
+                for v, o in vmap.items():
+                    mark = {"data-exposed": "!!", "auth-granted": "!!", "changed": "!",
+                            "reflected": "~", "server-error": "x",
+                            "no-change": "-", "blocked": "B", "error": "x"}.get(o, "?")
+                    parts.append(f"{v}{mark}")
+                lines.append(f"  {surface[:80]} → {', '.join(parts[:10])}")
+            lines.append("  legend: !! exposed/auth · ! changed · ~ reflected · "
+                         "x error · - no change · B blocked")
+
+        dead = d.get("dead_ends") or []
+        if dead:
+            lines.append("DEAD ENDS (do not repeat without a new payload class):")
+            for e in dead[-6:]:
+                lines.append(f"  - {e['surface'][:70]} × {e['vector']}: {e.get('why','')[:90]}")
+
+        hyps = [h for h in (d.get("hypotheses") or []) if h.get("status") == "open"]
+        if hyps:
+            lines.append("OPEN HYPOTHESES (test these next):")
+            for h in hyps[-5:]:
+                lines.append(f"  ? {h['text'][:140]}")
+
+        if surfaces and vectors:
+            nxt = self.untried(surfaces, vectors)
+            if nxt:
+                lines.append("UNTRIED COMBINATIONS (highest value first):")
+                for s, v, _p in nxt[:6]:
+                    lines.append(f"  → {v} on {s[:84]}")
+
+        atts = d.get("attempts") or []
+        if atts:
+            lines.append(f"LAST {min(len(atts), max_attempts)} ATTEMPTS:")
+            for a in atts[-max_attempts:]:
+                lines.append(f"  #{a['id']} {a['vector']:<14} {a.get('outcome','?'):<13} "
+                             f"{str(a.get('payload',''))[:60]} -> {a['surface'][:60]}")
+        if not lines:
+            return ("MISSION MEMORY: empty — nothing tried yet. Your first probe "
+                    "should map the surface, not guess payloads.")
+        return "MISSION MEMORY (persists across steps, freezes and restarts):\n" + \
+            "\n".join(lines)
+
+    def resume_brief(self):
+        """What the operator means by 'keep trying': where we stopped and why."""
+        d = self.data
+        cov = self.coverage()
+        lines = ["RESUME BRIEFING — you are continuing a mission that was interrupted.",
+                 f"Objective: {d.get('objective','')[:400]}",
+                 f"Steps completed before the interruption: {d.get('steps', 0)}",
+                 f"Last recorded action: {d.get('last_action','(none)')}"]
+        if d.get("summary"):
+            lines.append("Summary you already produced (treat as your own prior work):\n"
+                         + str(d["summary"])[:2500])
+        if cov:
+            lines.append("Surfaces already probed: " + "; ".join(
+                f"{s[:60]} ({','.join(v)})" for s, v in list(cov.items())[-6:]))
+        dead = d.get("dead_ends") or []
+        if dead:
+            lines.append("Known dead ends: " + "; ".join(
+                f"{e['surface'][:50]}×{e['vector']}" for e in dead[-6:]))
+        lines.append("Do NOT restart from step one and do NOT repeat the attempts "
+                     "listed above. Pick the highest-value untried vector from "
+                     "MISSION MEMORY and continue.")
+        return "\n".join(lines)
+
+
+# ==========================================================================
+# TEMPORARY MAIL
+# ==========================================================================
+class TempMail:
+    """Disposable inboxes for verification-code and reset-link flows.
+
+    Providers are tried in order and remembered per-account, so a later call
+    reuses the same mailbox rather than creating a new one each step:
+      mail.tm        real IMAP-less JSON API, JWT auth, works headless
+      guerrillamail  no-auth fallback when mail.tm is blocked or rate-limited
+      local          the phishing capture server's own sink (offline testing)
+    """
+
+    MAILTM = "https://api.mail.tm"
+    GUERRILLA = "https://api.guerrillamail.com/ajax.php"
+
+    def __init__(self, path, sink_path=None):
+        self.path = path
+        self.sink_path = sink_path
+        self.lock = threading.RLock()
+        self.data = self._load()
+
+    def _blank(self):
+        return {"accounts": [], "active": None}
+
+    def _load(self):
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                d = json.load(f)
+            base = self._blank()
+            base.update(d if isinstance(d, dict) else {})
+            return base
+        except Exception:
+            return self._blank()
+
+    def save(self):
+        with self.lock:
+            try:
+                _atomic_json(self.path, dict(self.data))
+            except Exception:
+                pass
+
+    # ---------- helpers ----------
+    @staticmethod
+    def _rand(n=10):
+        return "".join(random.choice(string.ascii_lowercase + string.digits)
+                       for _ in range(n))
+
+    def _session(self):
+        s = requests.Session()
+        s.headers.update({"User-Agent": "APEX-Agent/2.0", "Accept": "application/json"})
+        return s
+
+    # ---------- providers ----------
+    def _mailtm_domains(self, s):
+        r = s.get(f"{self.MAILTM}/domains?page=1", timeout=TIMEOUT)
+        r.raise_for_status()
+        items = r.json()
+        if isinstance(items, dict):
+            items = items.get("hydra:member", [])
+        doms = [d.get("domain") for d in items if d.get("domain")]
+        if not doms:
+            raise RuntimeError("mail.tm returned no domains")
+        return doms
+
+    def create_mailtm(self, label=None):
+        s = self._session()
+        dom = self._mailtm_domains(s)[0]
+        local = (label or "apex") + self._rand(8)
+        address = f"{local}@{dom}"
+        password = self._rand(16)
+        r = s.post(f"{self.MAILTM}/accounts",
+                   json={"address": address, "password": password}, timeout=TIMEOUT)
+        if r.status_code not in (200, 201):
+            raise RuntimeError(f"mail.tm account create failed: {r.status_code} "
+                               f"{r.text[:200]}")
+        tok = s.post(f"{self.MAILTM}/token",
+                     json={"address": address, "password": password}, timeout=TIMEOUT)
+        tok.raise_for_status()
+        token = tok.json().get("token")
+        acct = {"provider": "mail.tm", "address": address, "password": password,
+                "token": token, "id": self._rand(8), "created": _now(),
+                "seen": []}
+        return acct
+
+    def create_guerrilla(self, label=None):
+        s = self._session()
+        s.headers.update({"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
+        r = s.get(self.GUERRILLA, params={"f": "get_email_address", "lang": "en"},
+                  timeout=TIMEOUT)
+        r.raise_for_status()
+        j = r.json()
+        acct = {"provider": "guerrillamail", "address": j.get("email_addr"),
+                "sid": j.get("sid_ self.data["journal"].append({"step": steps, "at": _now(),
                                              "action": str(last_action)[:300]})
                 if len(self.data["journal"]) > self.MAX_JOURNAL:
                     self.data["journal"] = self.data["journal"][-self.MAX_JOURNAL:]
